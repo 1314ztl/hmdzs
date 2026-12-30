@@ -24,26 +24,18 @@ export interface EpubMeta {
  * 说明:EPUB 本质为 zip,通过 zlib 解压后按 spine 顺序提取 xhtml 文本
  */
 export class EpubParser {
-  /** 最近一次解析得到的元数据(供 BookRepository 读取书名/作者) */
-  private static lastMeta: EpubMeta = { title: '', author: '' };
-
-  static getLastMeta(): EpubMeta {
-    return { title: EpubParser.lastMeta.title, author: EpubParser.lastMeta.author };
-  }
-
   /**
    * 解析 EPUB 文件
    * @param epubPath epub 沙箱路径
    */
-  static async parse(context: common.Context, epubPath: string): Promise<BookContent> {
-    EpubParser.lastMeta = { title: '', author: '' };
+  static async parse(context: common.Context, epubPath: string, meta?: EpubMeta): Promise<BookContent> {
     const tempDir = `${context.cacheDir}/epub_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
     try {
       if (!fs.accessSync(tempDir)) {
         fs.mkdirSync(tempDir);
       }
       await zlib.decompressFile(epubPath, tempDir, { mode: 1 } as zlib.Options);
-      const result = await EpubParser.parseFromDir(tempDir);
+      const result = await EpubParser.parseFromDir(tempDir, meta);
       return result;
     } catch (e) {
       hilog.error(0x0000, TAG, 'parse failed: %{public}s', JSON.stringify(e));
@@ -53,7 +45,7 @@ export class EpubParser {
     }
   }
 
-  private static async parseFromDir(tempDir: string): Promise<BookContent> {
+  private static async parseFromDir(tempDir: string, meta?: EpubMeta): Promise<BookContent> {
     // 1. container.xml → opf 路径
     const containerPath = `${tempDir}/META-INF/container.xml`;
     const containerXml = await EpubParser.readText(containerPath);
@@ -66,10 +58,10 @@ export class EpubParser {
     const opfXml = await EpubParser.readText(opfPath);
 
     // 2. 元数据:书名/作者
-    EpubParser.lastMeta = {
-      title: EpubParser.extractMeta(opfXml, 'title'),
-      author: EpubParser.extractMeta(opfXml, 'creator')
-    };
+    if (meta) {
+      meta.title = EpubParser.extractMeta(opfXml, 'title');
+      meta.author = EpubParser.extractMeta(opfXml, 'creator');
+    }
 
     // 3. manifest: id → {href, mediaType}
     const manifest = new Map<string, ManifestItem>();
@@ -133,14 +125,14 @@ export class EpubParser {
   }
 
   private static async readText(path: string): Promise<string> {
-    const file: fs.File = fs.openSync(path, fs.OpenMode.READ_ONLY);
+    const file: fs.File = await fs.open(path, fs.OpenMode.READ_ONLY);
     try {
-      const stat: fs.Stat = fs.statSync(file.fd);
+      const stat: fs.Stat = await fs.stat(file.fd);
       const buf = new ArrayBuffer(stat.size);
-      fs.readSync(file.fd, buf);
+      await fs.read(file.fd, buf);
       return util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(buf));
     } finally {
-      fs.closeSync(file);
+      await fs.close(file);
     }
   }
 

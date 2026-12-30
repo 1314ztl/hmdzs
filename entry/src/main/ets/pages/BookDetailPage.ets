@@ -5,13 +5,34 @@ import { BookContent, Chapter } from '../models/Chapter';
 import { BookCover } from '../components/BookCover';
 import { NavRouter } from '../common/NavRouter';
 
+// 目录在解析完成后一次性创建，页面内不会增删章节。
+class ChapterDataSource implements IDataSource {
+  private chapters: Chapter[];
+
+  constructor(chapters: Chapter[]) {
+    this.chapters = chapters;
+  }
+
+  totalCount(): number {
+    return this.chapters.length;
+  }
+
+  getData(index: number): Chapter {
+    return this.chapters[index];
+  }
+
+  registerDataChangeListener(_listener: DataChangeListener): void {}
+
+  unregisterDataChangeListener(_listener: DataChangeListener): void {}
+}
+
 /**
  * 书籍详情页:书籍信息、继续阅读、章节目录、书签管理
  */
 @Component
 export struct BookDetailPage {
   @State book: Book | null = null;
-  @State content: BookContent | null = null;
+  @State chapterSource: ChapterDataSource | null = null;
   @State bookmarks: Bookmark[] = [];
   @State tab: number = 0; // 0 目录 1 书签
 
@@ -23,7 +44,8 @@ export struct BookDetailPage {
     const found = shelf.find(b => b.id === id);
     if (found) {
       this.book = await BookRepository.loadProgress(found);
-      this.content = await BookRepository.parseContent(this.book as Book);
+      const content: BookContent = await BookRepository.parseContent(this.book as Book);
+      this.chapterSource = new ChapterDataSource(content.chapters);
       this.bookmarks = await BookRepository.loadBookmarks(id);
     }
   }
@@ -114,7 +136,7 @@ export struct BookDetailPage {
 
         // Tab
         Row() {
-          Text(`目录(${this.content ? this.content.chapters.length : 0})`)
+          Text(`目录(${this.chapterSource ? this.chapterSource.totalCount() : 0})`)
             .fontSize(14)
             .fontColor(this.tab === 0 ? $r('app.color.primary') : 'rgba(58,47,36,0.6)')
             .layoutWeight(1)
@@ -161,8 +183,8 @@ export struct BookDetailPage {
   @Builder
   ChapterList() {
     List({ space: 0 }) {
-      if (this.content !== null) {
-        ForEach(this.content.chapters, (ch: Chapter, idx: number) => {
+      if (this.chapterSource !== null) {
+        LazyForEach(this.chapterSource, (ch: Chapter, idx: number) => {
           ListItem() {
             Row() {
               Text(ch.title)
