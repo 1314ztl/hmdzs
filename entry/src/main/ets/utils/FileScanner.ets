@@ -23,6 +23,8 @@ export interface ScannedFile {
  * 再扫描沙箱目录实现批量扫描与分类管理,无需额外权限。
  */
 export class FileScanner {
+  private static pendingPaths: Set<string> = new Set<string>();
+
   /** 确保书籍目录存在,返回绝对路径 */
   static ensureBooksDir(context: common.Context): string {
     const dir = `${context.filesDir}/${Constants.BOOKS_DIR}`;
@@ -67,6 +69,22 @@ export class FileScanner {
     return result;
   }
 
+  /** 异步检查和创建期间保留文件名，避免并发导入覆盖同名书籍。 */
+  private static async tryCreateDestination(path: string): Promise<fs.File | null> {
+    if (FileScanner.pendingPaths.has(path)) {
+      return null;
+    }
+    FileScanner.pendingPaths.add(path);
+    try {
+      if (await fs.access(path)) {
+        return null;
+      }
+      return await fs.open(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+    } finally {
+      FileScanner.pendingPaths.delete(path);
+    }
+  }
+
   /**
    * 将单个 URI 文件拷贝到沙箱
    */
@@ -78,25 +96,27 @@ export class FileScanner {
     if (!Constants.SUPPORTED_EXT.includes(ext)) {
       return null;
     }
-    // 去重文件名
+    const srcFile: fs.File = await fs.open(uri, fs.OpenMode.READ_ONLY);
     let destName = fileName;
     let destPath = `${dir}/${destName}`;
-    let counter = 1;
-    while (fs.accessSync(destPath)) {
-      destName = `${base}(${counter}).${ext}`;
-      destPath = `${dir}/${destName}`;
-      counter++;
-    }
-
-    const srcFile: fs.File = fs.openSync(uri, fs.OpenMode.READ_ONLY);
-    const destFile: fs.File = fs.openSync(destPath, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
     try {
-      await fs.copyFile(srcFile.fd, destFile.fd);
+      let counter = 1;
+      let destFile: fs.File | null = await FileScanner.tryCreateDestination(destPath);
+      while (destFile === null) {
+        destName = `${base}(${counter}).${ext}`;
+        destPath = `${dir}/${destName}`;
+        counter++;
+        destFile = await FileScanner.tryCreateDestination(destPath);
+      }
+      try {
+        await fs.copyFile(srcFile.fd, destFile.fd);
+      } finally {
+        await fs.close(destFile);
+      }
     } finally {
-      fs.closeSync(srcFile);
-      fs.closeSync(destFile);
+      await fs.close(srcFile);
     }
-    const stat: fs.Stat = fs.statSync(destPath);
+    const stat: fs.Stat = await fs.stat(destPath);
     return {
       title: base,
       path: `${Constants.BOOKS_DIR}/${destName}`,

@@ -6,7 +6,7 @@ import { Constants } from '../common/Constants';
 import { PreferencesUtil } from '../utils/PreferencesUtil';
 import { FileScanner, ScannedFile } from '../utils/FileScanner';
 import { TxtParser } from '../utils/TxtParser';
-import { EpubParser } from '../utils/EpubParser';
+import { EpubMeta, EpubParser } from '../utils/EpubParser';
 
 const TAG = 'BookRepository';
 
@@ -115,11 +115,11 @@ export class BookRepository {
       };
       // 解析以填充章节/字数/元数据
       try {
-        const content = await BookRepository.parseContent(book);
+        const meta: EpubMeta = { title: '', author: '' };
+        const content = await BookRepository.parseContent(book, meta);
         book.chapterCount = content.chapters.length;
         book.totalChars = content.totalChars;
         if (f.format === 'epub') {
-          const meta = EpubParser.getLastMeta();
           if (meta.title && meta.title.length > 0) {
             book.title = meta.title;
           }
@@ -206,7 +206,7 @@ export class BookRepository {
   }
 
   // ---------- 内容解析 ----------
-  static async parseContent(book: Book): Promise<BookContent> {
+  static async parseContent(book: Book, meta?: EpubMeta): Promise<BookContent> {
     const cached = BookRepository.contentCache.get(book.id);
     if (cached) {
       return cached;
@@ -219,7 +219,7 @@ export class BookRepository {
       content = TxtParser.splitChapters(text);
     } else if (book.format === 'epub') {
       const absPath = `${ctx.filesDir}/${book.path}`;
-      content = await EpubParser.parse(ctx, absPath);
+      content = await EpubParser.parse(ctx, absPath, meta);
     } else {
       content = { chapters: [{ title: '不支持', content: '暂不支持该格式' }], totalChars: 6 };
     }
